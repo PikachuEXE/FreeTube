@@ -10,6 +10,9 @@ const errors = [
 ]
 
 const defaultData = loadYaml(readFileSync(`${localesPath}/${defaultLocale}`, { encoding: 'utf-8' }))
+if (defaultData === null || typeof defaultData !== 'object' || Array.isArray(defaultData)) {
+  throw new Error(`${defaultLocale} must contain a YAML object`)
+}
 const defaultKeys = Object.keys(defaultData)
 
 const filesInLocaleDir = readdirSync(localesPath)
@@ -17,6 +20,9 @@ const filesInLocaleDir = readdirSync(localesPath)
 for (const file of filesInLocaleDir) {
   if (file !== defaultLocale && file.endsWith('.yaml')) {
     const fileData = loadYaml(readFileSync(`${localesPath}/${file}`, { encoding: 'utf-8' }))
+    if (fileData === null || typeof fileData !== 'object' || Array.isArray(fileData)) {
+      throw new Error(`${file} must contain a YAML object`)
+    }
     const fileDataKeys = Object.keys(fileData)
     addErrors(defaultData, fileData, defaultKeys, fileDataKeys, file)
   }
@@ -40,9 +46,21 @@ if (errors.length > 0) {
 function addErrors(originalData, newData, originalKeys, newKeys, file) {
   newKeys.forEach(newKey => {
     if (originalKeys.includes(newKey)) {
-      if (typeof originalData[newKey] === 'object') {
-        addErrors(originalData[newKey], newData[newKey], Object.keys(originalData[newKey]), Object.keys(newData[newKey]), file)
-      } else if (isMissingInterpolation(originalData[newKey], newData[newKey], file)) {
+      const originalValue = originalData?.[newKey]
+      const newValue = newData?.[newKey]
+
+      if (originalValue !== null && typeof originalValue === 'object') {
+        if (newValue === null || typeof newValue !== 'object') {
+          return
+        }
+        addErrors(
+          originalValue,
+          newValue,
+          Object.keys(originalValue),
+          Object.keys(newValue),
+          file
+        )
+      } else if (isMissingInterpolation(originalData[newKey], newData[newKey])) {
         errors.push({ fileName: file, error: 'value is missing a template or has an extra template', key: newKey, defaultValue: originalData[newKey], value: newData[newKey] })
       }
     } else {
@@ -56,31 +74,17 @@ function addErrors(originalData, newData, originalKeys, newKeys, file) {
 
 /**
  *
- * @param {String} defaultValue
- * @param {String} otherValue
+ * @param {unknown} defaultValue
+ * @param {unknown} otherValue
  */
-function isMissingInterpolation(defaultValue, otherValue, filename) {
-  if (otherValue === '') {
+function isMissingInterpolation(defaultValue, otherValue) {
+  if (typeof defaultValue !== 'string' || typeof otherValue !== 'string' ||
+    otherValue === '') {
     // not translated yet, we don't care
     return false
   }
-  const defaultMatches = Array.from(new Set(defaultValue.match(/{[^}]*}/g)))
-  const otherMatches = Array.from(new Set(otherValue.match(/{[^}]*}/g)))
+  const defaultMatches = Array.from(new Set(defaultValue.match(/{[^}]*}/g) ?? [])).sort()
+  const otherMatches = Array.from(new Set(otherValue.match(/{[^}]*}/g) ?? [])).sort()
 
-  if (defaultMatches) {
-    if (!otherMatches) {
-      // no templates found.
-      return true
-    }
-    defaultMatches.sort()
-    otherMatches.sort()
-
-    const defaultMatchesStringified = JSON.stringify(defaultMatches)
-    const otherMatchesStringified = JSON.stringify(otherMatches)
-    // check if templates match.
-    return defaultMatchesStringified !== otherMatchesStringified
-  } else if (otherMatches) {
-    // extra template found
-    return true
-  }
+  return JSON.stringify(defaultMatches) !== JSON.stringify(otherMatches)
 }
